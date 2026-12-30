@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' data: blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>PAYDIRT</title>
+<meta name="description" content="Check your bills and coins for hidden collector value. Everything stays on your phone.">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PAYDIRT">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<script src="engine.js" defer></script>
+<script src="vendor/qrcode.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>PAY<span>DIRT</span></h1>
+      <div class="tagline">HUNT RARE CASH</div>
+    </div>
+    <div class="top-actions">
+      <button class="rank" id="rankBtn" type="button" aria-label="Your rank"><span id="rankName">Greenhorn</span></button>
+      <button class="icon-btn" id="soundBtn" type="button" aria-label="Sound on">🔊</button>
+      <button class="icon-btn" id="menuBtn" type="button" aria-label="Menu">☰</button>
+    </div>
+  </header>
+  <div class="rule"></div>
+
+  <div id="installBar" class="install" hidden>
+    <span>Add PAYDIRT to your Home Screen so it works like an app, even offline.</span>
+    <div class="row">
+      <button class="btn small" id="installYes" type="button">Show me how</button>
+      <button class="btn small ghost" id="installNo" type="button">Not now</button>
+    </div>
+  </div>
+
+  <!-- BILLS -->
+  <section class="view on" id="view-bills" aria-label="Bills">
+    <div class="photo-panel" id="billPhoto">
+      <div class="photo-empty">
+        <div class="big-ico">💵</div>
+        <div class="serif h2">Photograph the front of a bill</div>
+        <p class="hint">Lay it flat in good light and fill the frame. I read the serial number and the words on the note. The photo never leaves your phone.</p>
+        <div class="row">
+          <label class="btn"><input type="file" accept="image/*" capture="environment" id="billCam" hidden>📷 Take photo</label>
+          <label class="btn ghost"><input type="file" accept="image/*" id="billPick" hidden>Choose photo</label>
+        </div>
+      </div>
+      <div class="photo-full" hidden>
+        <img alt="Your bill" id="billImg">
+        <div class="reading" id="billReading" hidden><div class="bar"><i id="billProg"></i></div><span id="billMsg">Reading…</span></div>
+        <button class="btn small ghost retake" type="button" data-retake="bill">↺ New photo</button>
+      </div>
+    </div>
+
+    <div class="card read-card" id="billRead" hidden></div>
+
+    <div class="form">
+      <div class="label">Denomination</div>
+      <div class="chips" id="billDenoms"></div>
+      <div class="label">Seal color <span class="muted">(right side of the portrait)</span></div>
+      <div class="chips" id="billSeals"></div>
+      <div class="label">Serial number</div>
+      <input type="text" id="serial" placeholder="L 12345678 A" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text">
+      <p class="hint">Type ★ or * if there is a star at the end. <button type="button" class="link" id="starBtn">Add ★</button></p>
+      <details class="samples"><summary>Try a sample serial</summary>
+        <div class="chips" id="samples"></div>
+      </details>
+      <button class="btn lever" id="billGo" type="button"><span class="lever-knob"></span>Pull the lever</button>
+    </div>
+    <div id="billOut"></div>
+  </section>
+
+  <!-- COINS -->
+  <section class="view" id="view-coins" aria-label="Coins">
+    <div class="photo-panel" id="coinPhoto">
+      <div class="photo-empty">
+        <div class="big-ico">🪙</div>
+        <div class="serif h2">Photograph a coin</div>
+        <p class="hint">Get close, in bright light, with the date side up. Coin dates are small, so I may only read part of it. You can fix anything I miss.</p>
+        <div class="row">
+          <label class="btn"><input type="file" accept="image/*" capture="environment" id="coinCam" hidden>📷 Take photo</label>
+          <label class="btn ghost"><input type="file" accept="image/*" id="coinPick" hidden>Choose photo</label>
+        </div>
+      </div>
+      <div class="photo-full" hidden>
+        <img alt="Your coin" id="coinImg">
+        <div class="reading" id="coinReading" hidden><div class="bar"><i id="coinProg"></i></div><span id="coinMsg">Reading…</span></div>
+        <button class="btn small ghost retake" type="button" data-retake="coin">↺ New photo</button>
+      </div>
+    </div>
+
+    <div class="card read-card" id="coinRead" hidden></div>
+
+    <div class="form">
+      <div class="label">Coin</div>
+      <div class="chips" id="coinDenoms"></div>
+      <div class="two">
+        <div><div class="label">Year</div><input type="text" id="coinYear" placeholder="1964" inputmode="numeric" maxlength="4" autocomplete="off"></div>
+        <div><div class="label">Mint mark</div><div class="chips tight" id="coinMints"></div></div>
+      </div>
+      <p class="hint">The mint mark is a small letter near the date, or on the back of older coins. No letter usually means Philadelphia.</p>
+      <button class="btn lever" id="coinGo" type="button"><span class="lever-knob"></span>Pull the lever</button>
+    </div>
+    <div id="coinOut"></div>
+  </section>
+
+  <!-- VAULT -->
+  <section class="view" id="view-vault" aria-label="Vault">
+    <div class="card rank-card" id="rankCard"></div>
+    <div id="vaultList"></div>
+  </section>
+
+  <!-- GUIDE -->
+  <section class="view" id="view-guide" aria-label="Guide">
+    <div class="card gold">
+      <div class="label gold-t">How the stars work</div>
+      <div id="tierList"></div>
+      <p class="hint mt8">Stars come from the estimated extra value over face. Ranges are typical for circulated pieces. Crisp, uncirculated pieces sell higher.</p>
+    </div>
+    <div class="guide" id="guide"></div>
+  </section>
+
+  <footer>Estimates for fun and learning, not appraisals. For a 4- or 5-star find, ask a dealer or a grading service such as PCGS, NGC or PMG.<br>Your photos and finds stay on this phone.</footer>
+</div>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="bar">
+    <button class="on" data-v="bills" type="button"><span class="ico">💵</span><span class="lb">BILLS</span></button>
+    <button data-v="coins" type="button"><span class="ico">🪙</span><span class="lb">COINS</span></button>
+    <button data-v="vault" type="button"><span class="ico">🏦</span><span class="lb">VAULT</span><b class="dot" id="vaultCount" hidden></b></button>
+    <button data-v="guide" type="button"><span class="ico">📖</span><span class="lb">GUIDE</span></button>
+  </div>
+</nav>
+
+<div class="toast" id="toast" hidden role="status"></div>
+
+<!-- MENU -->
+<dialog id="menuDlg">
+  <h2>Menu</h2>
+  <div class="menu">
+    <button type="button" id="mBackup">🔒 Back up my vault</button>
+    <label class="menu-btn"><input type="file" id="restoreFile" accept=".paydirt,.json,application/json,application/octet-stream" hidden>📂 Restore from a backup</label>
+    <button type="button" id="mRemind">📅 Monthly backup reminder</button>
+    <button type="button" id="mShare">📲 Share this app with a QR code</button>
+    <button type="button" id="mInstall">➕ Add to Home Screen</button>
+  </div>
+  <div class="label mt16">Silver price, $ per ounce</div>
+  <input type="text" id="silverPrice" inputmode="decimal" autocomplete="off">
+  <p class="hint">Used for silver coin melt values. Set on <span id="silverDate"></span>. Update it from any price site when you like.</p>
+  <p class="hint mt12" id="backupInfo"></p>
+  <details class="mt12"><summary class="hint">Privacy and storage</summary>
+    <p class="hint mt8">PAYDIRT has no account and no server. It reads photos on this phone, and saves finds only in this app on this phone. Deleting the app, or clearing Safari website data, deletes your vault, so keep a backup.</p>
+    <button type="button" class="btn small ghost mt12" id="mClear">Delete everything on this phone</button>
+  </details>
+  <div class="row mt16"><button class="btn ghost" type="button" data-close>Close</button></div>
+</dialog>
+
+<dialog id="pwDlg">
+  <h2 id="pwTitle">Back up</h2>
+  <p class="hint" id="pwText"></p>
+  <input type="password" id="pw" autocomplete="new-password" placeholder="Password">
+  <input type="password" id="pw2" autocomplete="new-password" placeholder="Same password again" class="mt8">
+  <p class="err-t" id="pwErr"></p>
+  <div class="row mt12"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn" type="button" id="pwGo">Save backup</button></div>
+</dialog>
+
+<dialog id="qrDlg">
+  <h2>Share PAYDIRT</h2>
+  <p class="hint">Friends scan this with their phone camera, open it in Safari or Chrome, then add it to the Home Screen. Each person gets their own empty vault.</p>
+  <div class="qr" id="qrBox"></div>
+  <p class="mono-s" id="qrUrl"></p>
+  <div class="row mt12"><button class="btn ghost" type="button" data-close>Close</button><button class="btn" type="button" id="qrShare">Send link</button></div>
+</dialog>
+
+<dialog id="installDlg">
+  <h2>Add to Home Screen</h2>
+  <div id="installSteps"></div>
+  <div class="row mt16"><button class="btn" type="button" data-close>Got it</button></div>
+</dialog>
+
+<dialog id="findDlg">
+  <div id="findBody"></div>
+  <div class="row mt16"><button class="btn ghost" type="button" id="findDel">Delete</button><button class="btn" type="button" id="findShare">Share image</button></div>
+  <div class="row mt8"><button class="btn ghost" type="button" data-close>Close</button></div>
+</dialog>
+
+<dialog id="confirmDlg">
+  <h2 id="cTitle"></h2>
+  <p class="hint" id="cText"></p>
+  <div class="row mt16"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn danger" type="button" id="cGo">Delete</button></div>
+</dialog>
+</body>
+</html>
