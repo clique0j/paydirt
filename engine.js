@@ -292,32 +292,68 @@ function findSerial(text) {
   return best;
 }
 
-/* Score each denomination from words the reader saw. words: [{text, conf}] */
-function guessBill(words) {
-  const W = words.map(w => ({ t: String(w.text || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), c: w.conf || 0 })).filter(w => w.t);
-  const scores = BILLS.map(b => ({ b, s: 0, why: [] }));
-  const hit = (sc, pts, why) => { sc.s += pts; if (!sc.why.includes(why)) sc.why.push(why); };
+/* Score each denomination from what the reader saw.
+   words: [{text, conf, h}] where h is the word's height as a share of the photo's short side.
+   Small numbers are ignored: a bill is covered in tiny print that the reader turns into stray 1s and 2s.
+   serial: the serial the reader found, if any. One letter before it means a $1 or $2; two letters means $5 and up. */
+/* Does a read word look like a portrait name? Allows one wrong letter, and a partly read name such as RAMILT for HAMILTON. */
+function nameLike(t, name) {
+  if (t === name) return true;
+  if (t.length < 5) return false;
+  const need = Math.min(name.length, Math.max(5, Math.ceil(name.length * 0.6)));
+  for (let off = -(t.length - 1); off < name.length; off++) {
+    let over = 0, miss = 0;
+    for (let i = 0; i < t.length; i++) { const j = i + off; if (j < 0 || j >= name.length) continue; over++; if (t[i] !== name[j]) miss++; }
+    if (over >= need && miss <= 1) return true;
+  }
+  return false;
+}
+function near(a, b) {
+  if (a === b) return true;
+  if (b.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return d + (a.length - i) + (b.length - j) <= 1;
+}
+const BIG = 0.06;
+function guessBill(words, serial) {
+  const W = (words || []).map(w => ({ t: String(w.text || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), c: +w.conf || 0, h: +w.h || 0 })).filter(w => w.t);
+  const sc = BILLS.map(b => ({ b, s: 0, why: [], word: 0, name: 0, num: 0 }));
+  const hundred = W.some(w => w.c >= 60 && w.t === 'HUNDRED');
   for (const w of W) {
-    for (const sc of scores) {
-      const b = sc.b;
-      if (b.w.includes(w.t)) hit(sc, 3, 'Read the word \u201c' + w.t + '\u201d (' + Math.round(w.c) + '% sure)');
-      if (w.t === b.p.toUpperCase()) hit(sc, 4, 'Read the portrait name \u201c' + w.t + '\u201d');
-      if (w.t === String(b.v)) hit(sc, 1, 'Saw the number ' + b.v);
+    for (const x of sc) {
+      const b = x.b;
+      if (w.c >= 60 && b.w.includes(w.t) && !(b.v === 1 && hundred)) {
+        x.s += x.word ? (x.word < 3 ? 1 : 0) : 5; x.word++;
+        if (x.word === 1) x.why.push('Read the word \u201c' + w.t + '\u201d (' + Math.round(w.c) + '% sure)');
+      }
+      if (w.c >= 0 && w.t.length >= 5 && nameLike(w.t, b.p.toUpperCase())) {
+        if (!x.name) { x.s += 5; x.why.push('Read the portrait name \u201c' + b.p.toUpperCase() + '\u201d'); }
+        x.name++;
+      }
+      if (w.c >= 55 && w.t === String(b.v) && w.h >= BIG && x.num < 3) {
+        x.s += 3; x.num++;
+        if (x.num === 1) x.why.push('Saw a large ' + b.v + ' printed on the note');
+      }
     }
   }
-  /* "ONE" also appears in "ONE HUNDRED"; do not count it twice. */
-  const one = scores[0], hund = scores[6];
-  if (hund.s >= 3 && one.s > 0 && !one.why.some(x => x.includes('WASHINGTON'))) one.s = Math.max(0, one.s - 3);
-  const tens = W.filter(w => w.t === 'TEN').length, twenty = W.filter(w => w.t === 'TWENTY').length;
-  if (twenty && tens) scores[3].s = Math.max(0, scores[3].s - 3 * tens);
-  scores.sort((a, b) => b.s - a.s);
-  const top = scores[0], total = scores.reduce((s, x) => s + x.s, 0);
-  if (!top.s) return null;
-  const meanConf = W.length ? W.reduce((s, w) => s + w.c, 0) / W.length : 50;
-  const share = top.s / total;
-  const strength = Math.min(1, top.s / 8);
-  const conf = Math.round(100 * share * (0.55 + 0.45 * strength) * (0.6 + 0.4 * meanConf / 100));
-  return { bill: top.b, confidence: Math.max(5, Math.min(97, conf)), why: top.why.slice(0, 4) };
+  if (serial && serial.prefix && serial.suffix) {
+    const small = serial.prefix.length === 1;
+    sc.forEach(x => { if ((x.b.v <= 2) === small) x.s += 1.5; });
+  }
+  sc.sort((a, b) => b.s - a.s);
+  const top = sc[0], second = sc[1];
+  if (top.s < 3) return null;
+  const margin = (top.s - second.s) / top.s;
+  if (serial && serial.prefix && serial.suffix && (top.b.v <= 2) === (serial.prefix.length === 1)) top.why.push(serial.prefix.length === 1 ? 'One letter before the serial, as on $1 and $2 notes' : 'Two letters before the serial, as on $5 and larger notes');
+  const conf = Math.round(Math.max(5, Math.min(97, (30 + 6 * top.s) * (0.35 + 0.65 * margin))));
+  const sure = top.s >= 5 && margin >= 0.4 && (top.word + top.name + top.num) > 0;
+  return { bill: top.b, confidence: sure ? conf : Math.min(conf, 45), sure, why: top.why.slice(0, 4),
+    runnerUp: second.s > 0 ? second.b : null };
 }
 
 function guessSeal(text) {
@@ -344,6 +380,6 @@ function guessCoin(text, words, color) {
   return { coin, year, confidence: conf, why };
 }
 
-G.PDEngine = { BILLS, COINS, TIERS, SEALS, BANKS, VARIETIES, tierFor, parseSerial, analyzeSerial, scoreBill, checkCoin,
+G.PDEngine = { nameLike, BILLS, COINS, TIERS, SEALS, BANKS, VARIETIES, tierFor, parseSerial, analyzeSerial, scoreBill, checkCoin,
   silverFor, findSerial, guessBill, guessSeal, guessCoin, combine };
 })(typeof window !== 'undefined' ? window : globalThis);

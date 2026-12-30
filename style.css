@@ -214,3 +214,6 @@ dialog h2{font-family:var(--serif);font-size:22px;margin-bottom:10px}
 .sym{color:#3a2c10}
 .sym.st{color:#c8961f}
 .verdict .feature{text-align:left}
+.chip.guess{border-color:var(--gold);color:var(--gold)}
+.chip.guess.on{color:var(--ink)}
+.quick .chip{min-width:56px;min-height:44px;font-size:15px}

@@ -1,5 +1,5 @@
 /* PAYDIRT offline support. Change VERSION whenever app files change. */
-const VERSION = '1';
+const VERSION = '3';
 const SHELL = 'paydirt-shell-' + VERSION;
 const READER = 'paydirt-reader-1';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'vendor/qrcode.js', 'manifest.webmanifest',

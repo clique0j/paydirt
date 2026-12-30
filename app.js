@@ -139,11 +139,16 @@ function loadImage(file) {
   });
 }
 /* Red channel as gray: green serial ink and black ink both turn dark on light paper. Then stretch contrast. */
-function prepare(img, maxSide, useRed) {
+/* rot turns the photo by 90, 180 or 270 degrees, for bills photographed sideways or upside down. */
+function prepare(img, maxSide, useRed, rot) {
+  rot = rot || 0;
   const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.round(img.naturalWidth * s), h = Math.round(img.naturalHeight * s);
+  const iw = Math.round(img.naturalWidth * s), ih = Math.round(img.naturalHeight * s);
+  const side = rot === 90 || rot === 270;
+  const w = side ? ih : iw, h = side ? iw : ih;
   const c = el('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.translate(w / 2, h / 2); g.rotate(rot * Math.PI / 180); g.drawImage(img, -iw / 2, -ih / 2, iw, ih); g.setTransform(1, 0, 0, 1, 0, 0);
   const d = g.getImageData(0, 0, w, h), p = d.data, hist = new Uint32Array(256);
   for (let i = 0; i < p.length; i += 4) {
     const v = useRed ? p[i] : (p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114) | 0;
@@ -172,11 +177,75 @@ function colorOf(img) {
   let r = 0, g = 0, b = 0; for (let i = 0; i < p.length; i += 4) { r += p[i]; g += p[i + 1]; b += p[i + 2]; }
   return r > 0 && g / r < 0.78 && b / r < 0.62 ? 'copper' : 'other';
 }
-function wordsOf(data) {
-  const out = [];
-  if (data.words && data.words.length) data.words.forEach(w => out.push({ text: w.text, conf: w.confidence }));
-  else (data.text || '').split(/\s+/).forEach(t => out.push({ text: t, conf: data.confidence || 50 }));
+/* Each word with its confidence and its height as a share of the photo's short side. */
+function wordsOf(data, canvas) {
+  const out = [], short = canvas ? Math.min(canvas.width, canvas.height) : 1;
+  if (data.words && data.words.length) data.words.forEach(w => out.push({ text: w.text, conf: w.confidence, h: w.bbox ? (w.bbox.y1 - w.bbox.y0) / short : 0 }));
+  else (data.text || '').split(/\s+/).forEach(t => out.push({ text: t, conf: data.confidence || 50, h: 0 }));
   return out;
+}
+/* How much real text a pass found: confident words of 3 or more letters. Used to find which way up the bill is. */
+function quality(words) {
+  return words.reduce((s, w) => s + (w.conf >= 70 && /^[A-Za-z]{3,}$/.test(w.text) ? w.conf * Math.min(w.text.length, 8) / 4 : 0), 0);
+}
+async function readBill(w, img, msg) {
+  const portrait = img.naturalHeight > img.naturalWidth * 1.1;
+  const tries = portrait ? [90, 270] : [0];
+  let best = null;
+  const quick = async rot => {
+    const c = prepare(img, 1400, true, rot), r = await w.recognize(c), words = wordsOf(r.data, c);
+    const q = quality(words);
+    if (!best || q > best.q) best = { rot, q };
+  };
+  await w.setParameters({ tessedit_pageseg_mode: '3', tessedit_char_whitelist: '' });
+  if (tries.length > 1) { msg('Finding which way up the bill is…'); for (const t of tries) await quick(t); }
+  else best = { rot: 0, q: Infinity };
+  msg('Reading the bill…');
+  let c = prepare(img, 2200, true, best.rot), r = await w.recognize(c);
+  let text = r.data.text || '', words = wordsOf(r.data, c);
+  if (!portrait && quality(words) < 400) {
+    const c2 = prepare(img, 2200, true, 180), r2 = await w.recognize(c2), w2 = wordsOf(r2.data, c2);
+    if (quality(w2) > quality(words)) { c = c2; r = r2; text = r2.data.text || ''; words = w2; best.rot = 180; }
+  }
+  /* The portrait name is printed small under the portrait. Zoom in on the strip below the serial numbers to read it. */
+  const sw = (r.data.words || []).filter(x => (x.text.match(/\d/g) || []).length >= 6 && x.bbox);
+  if (sw.length) {
+    msg('Reading the portrait name…');
+    const big = prepare(img, 4200, true, best.rot), k = big.width / c.width;
+    /* Modern notes print one serial upper left and one lower right. The name sits under the portrait,
+       to the left of and below the lower-right serial. */
+    const mid = c.width / 2;
+    const right = sw.filter(x => (x.bbox.x0 + x.bbox.x1) / 2 > mid);
+    const s0 = (right.length ? right : sw).reduce((a, b) => (b.bbox.y1 > a.bbox.y1 ? b : a));
+    const sx0 = s0.bbox.x0 * k, sx1 = s0.bbox.x1 * k, sy1 = s0.bbox.y1 * k, sh = (s0.bbox.y1 - s0.bbox.y0) * k, swd = sx1 - sx0;
+    const isRight = right.length > 0;
+    const left = Math.max(0, isRight ? sx0 - swd * 3.4 : sx0 + swd * 0.1);
+    const top = Math.max(0, isRight ? sy1 + sh * 1 : sy1 + sh * 8);
+    const cw = Math.min(big.width - left, swd * (isRight ? 3.6 : 3)), ch = Math.min(big.height - top, sh * (isRight ? 4.5 : 6));
+    if (cw > 20 && ch > 20) {
+      const z = Math.min(5, Math.max(1, 140 / sh));
+      const cc = el('canvas'); cc.width = Math.round(cw * z); cc.height = Math.round(ch * z);
+      const cg = cc.getContext('2d'); cg.imageSmoothingQuality = 'high'; cg.drawImage(big, left, top, cw, ch, 0, 0, cc.width, cc.height);
+      await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' });
+      const rn = await w.recognize(cc);
+      words = words.concat(wordsOf(rn.data, null).map(x => ({ text: x.text, conf: x.conf, h: 0 })));
+      await w.setParameters({ tessedit_pageseg_mode: '3', tessedit_char_whitelist: '' });
+    }
+  }
+  if (!E.findSerial(text)) {
+    msg('Looking closer for the serial number…');
+    await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*' });
+    const c3 = prepare(img, 2600, true, best.rot), r3 = await w.recognize(c3);
+    text += '\n' + (r3.data.text || ''); words = words.concat(wordsOf(r3.data, c3));
+  }
+  const g = E.guessBill(words, E.findSerial(text));
+  if (!g || !g.sure) {
+    msg('Looking for the big numbers…');
+    await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '0125' });
+    const c4 = prepare(img, 1600, false, best.rot), r4 = await w.recognize(c4);
+    words = words.concat(wordsOf(r4.data, c4));
+  }
+  return { text, words };
 }
 
 async function readPhoto(kind, file) {
@@ -197,27 +266,28 @@ async function readPhoto(kind, file) {
   state.photo = thumb(img);
   try {
     const w = await getWorker(m => {
-      if (m.status === 'recognizing text') { $(P.prog).style.width = (40 + m.progress * 60) + '%'; $(P.msg).textContent = 'Reading the ' + kind + '…'; }
+      if (m.status === 'recognizing text') $(P.prog).style.width = (40 + m.progress * 60) + '%';
       else if (m.progress != null) $(P.prog).style.width = (5 + m.progress * 35) + '%';
     });
     store.set('readerReady', true);
-    await w.setParameters({ tessedit_pageseg_mode: kind === 'bill' ? '3' : '11', tessedit_char_whitelist: '' });
-    const r1 = await w.recognize(prepare(img, kind === 'bill' ? 2200 : 1600, kind === 'bill'));
-    let text = r1.data.text || '', words = wordsOf(r1.data);
+    const msg = t => { $(P.msg).textContent = t; };
+    if (kind === 'bill') {
+      const r = await readBill(w, img, msg);
+      $(P.prog).style.width = '100%';
+      showBillRead(r.text, r.words);
+      return;
+    }
+    await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '' });
+    const c1 = prepare(img, 1600, false), r1 = await w.recognize(c1);
+    let text = r1.data.text || '', words = wordsOf(r1.data, c1);
     if (kind === 'coin' && !/\b(17|18|19|20)\d\d\b/.test(text)) {
       $(P.msg).textContent = 'Looking closer for the date…';
       await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '0123456789' });
       const r2 = await w.recognize(prepare(img, 1600, false));
       text += '\n' + (r2.data.text || '');
     }
-    if (kind === 'bill' && !E.findSerial(text)) {
-      $(P.msg).textContent = 'Looking closer for the serial number…';
-      await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*' });
-      const r2 = await w.recognize(prepare(img, 2600, true));
-      text += '\n' + (r2.data.text || ''); words = words.concat(wordsOf(r2.data));
-    }
     $(P.prog).style.width = '100%';
-    if (kind === 'bill') showBillRead(text, words); else showCoinRead(text, words, colorOf(img));
+    showCoinRead(text, words, colorOf(img));
   } catch (e) {
     $('billRead').hidden = kind !== 'bill'; $('coinRead').hidden = kind !== 'coin';
     const box = kind === 'bill' ? $('billRead') : $('coinRead');
@@ -260,21 +330,41 @@ $('starBtn').addEventListener('click', () => { const i = $('serial'); if (!i.val
 [['Solid', 'L 88888888 A'], ['Ladder', 'B 12345678 C'], ['Radar', 'D 12344321 E'], ['Repeater', 'F 67896789 G'], ['Low number', 'A 00000042 B'], ['Star note', 'L 19840516 ★'], ['Ordinary', 'PL 04172388 A']]
   .forEach(([l, s]) => $('samples').append(el('button', { type: 'button', cls: 'chip', text: l, onclick: () => { $('serial').value = s; if (!bill.denom) { bill.denom = 1; setDenom(1); } } })));
 
+/* When the reader can't tell the denomination, ask right in the result card: one tap, then on to the lever. */
+function quickPick(g) {
+  const box = $('billRead');
+  box.querySelector('.hint.mt8') && box.querySelector('.hint.mt8').remove();
+  const row = el('div', { cls: 'chips quick' });
+  E.BILLS.forEach(b => row.append(el('button', { type: 'button', cls: 'chip' + (g && (g.bill.v === b.v || (g.runnerUp && g.runnerUp.v === b.v)) ? ' guess' : ''), text: b.l, onclick: () => {
+    bill.denom = b.v; setDenom(b.v);
+    box.querySelector('.h2').textContent = b.l + ' bill, ' + b.p;
+    [...row.children].forEach(c => c.classList.toggle('on', c === row.children[E.BILLS.indexOf(b)]));
+    beep(880, 0.06, 'triangle', 0.05);
+    setTimeout(() => $('billGo').scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
+  } })));
+  box.append(el('div', { cls: 'label gold-t', text: 'Tap which bill this is' }), row,
+    el('p', { cls: 'hint mt8', text: 'The big numbers on bills are engraved in fancy lettering that my reader can\u2019t always make out. The serial number is what matters for value, so check that it is right.' }));
+}
 function showBillRead(text, words) {
-  const g = E.guessBill(words), s = E.findSerial(text), seal = E.guessSeal(text);
+  const s = E.findSerial(text), g = E.guessBill(words, s), seal = E.guessSeal(text);
   const why = [], miss = [];
   let dc = 0, sc = 0;
-  if (g) { bill.denom = g.bill.v; setDenom(g.bill.v); dc = g.confidence; why.push(...g.why); }
-  else miss.push('Couldn\u2019t tell the denomination. Tap it below.');
+  /* Only fill in the denomination when the evidence is clear. A wrong guess is worse than asking. */
+  bill.denom = null; setDenom(null);
+  if (g && g.sure) { bill.denom = g.bill.v; setDenom(g.bill.v); dc = g.confidence; why.push(...g.why); }
+  else if (g) { dc = g.confidence; why.push(...g.why); miss.push('Not sure of the denomination. My best guess is ' + g.bill.l + (g.runnerUp ? ' or ' + g.runnerUp.l : '') + '.'); }
+  else miss.push('Couldn\u2019t read the denomination from this photo.');
   if (s) {
     $('serial').value = s.display + (s.star && !s.display.includes('*') ? ' ★' : '');
     sc = s.twice ? 95 : s.prefix ? 72 : 50;
     why.push('Read the serial ' + s.display + (s.twice ? ', and found it twice' : ''));
   } else miss.push('Couldn\u2019t read the serial. Take a closer photo of the number, or type it.');
   if (seal) { bill.seal = seal.k; setSeal(seal.k); why.push(seal.why); }
-  const conf = Math.round(g && s ? (dc + sc) / 2 : (dc + sc) / 2.6);
-  const title = (g ? g.bill.l + ' bill, ' + g.bill.p : 'Bill') + (s ? '' : ', no serial yet');
+  /* With no sure denomination, the score is only about the serial, because the person picks the bill. */
+  const conf = Math.round(g && g.sure ? (s ? (dc + sc) / 2 : dc / 1.6) : sc);
+  const title = g && g.sure ? g.bill.l + ' bill, ' + g.bill.p + (s ? '' : ', no serial yet') : s ? 'Serial read. Which bill?' : 'Which bill is it?';
   readCard($('billRead'), title, conf, why, miss);
+  if (!bill.denom) quickPick(g);
   buzz(20);
 }
 
