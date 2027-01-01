@@ -1,5 +1,5 @@
 /* PAYDIRT offline support. Change VERSION whenever app files change. */
-const VERSION = '3';
+const VERSION = '4';
 const SHELL = 'paydirt-shell-' + VERSION;
 const READER = 'paydirt-reader-1';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'vendor/qrcode.js', 'manifest.webmanifest',
@@ -10,7 +10,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== SHELL && k !== READER).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('paydirt-') && k !== SHELL && k !== READER).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
